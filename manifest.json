@@ -1,0 +1,10 @@
+{
+  "type": "preload-native",
+  "name": "Reach Control",
+  "author": "callmehuda",
+  "description": "Native port of the Reach Control Fabric mod: reach blocks from any distance you like. Mod Menu setting: one whole-number slider (0 - 64 extra blocks), applied live. Minecraft Bedrock 1.26.62.1; LeviLauncher with Preloader.",
+  "version": "1.0.0",
+  "entry": "libReachControl.so",
+  "icon": "icon.png",
+  "minecraft_versions": ["1.26.62*"]
+}

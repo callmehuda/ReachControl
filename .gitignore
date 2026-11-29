@@ -1,0 +1,5 @@
+build/
+*.levipack
+.DS_Store
+__pycache__/
+.deps/

@@ -1,0 +1,108 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  # The NDK the released mod is built with.
+  NDK_VERSION: "28.2.13676358"
+  # Hook API headers. Override with repository variables
+  # PRELOADER_HEADERS_REPO / PRELOADER_HEADERS_REF.
+  PRELOADER_REPO: ${{ vars.PRELOADER_HEADERS_REPO || 'LiteLDev/preloader-android' }}
+  PRELOADER_REF: ${{ vars.PRELOADER_HEADERS_REF || 'main' }}
+
+jobs:
+  mod:
+    name: Reach Control mod
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python syntax
+        run: python3 -m compileall -q tools
+
+      - name: Get preloader-android headers
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PRELOADER_REPO }}
+          ref: ${{ env.PRELOADER_REF }}
+          path: .deps/preloader-android
+
+      - name: Host tests (logic + lifecycle)
+        run: sh tools/test_host.sh
+
+      - name: Install the Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Build the native library
+        run: |
+          export NDK
+          export PL="$PWD/.deps/preloader-android/include"
+          sh tools/build.sh
+
+      - name: Package the .levipack
+        run: python3 tools/package.py build/ReachControl.levipack
+
+      - name: ELF checks
+        run: |
+          file build/libReachControl.so | grep -q "aarch64"
+          python3 - <<'EOF'
+          import struct
+          data = open("build/libReachControl.so", "rb").read()
+          # ELF64 little-endian ARM64 magic
+          assert data[:6] == b"\x7fELF\x02\x01", "bad ELF magic"
+          assert struct.unpack_from("<H", data, 18)[0] == 183, "not EM_AARCH64"
+          print("ELF ok:", len(data), "bytes")
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReachControl
+          path: |
+            build/libReachControl.so
+            build/ReachControl.levipack
+          if-no-files-found: error
+
+      - name: Determine release version
+        id: version
+        run: echo "tag=v$(python3 -c "import json; print(json.load(open('manifest.json'))['version'])")" >> "$GITHUB_OUTPUT"
+
+      - name: Release
+        # Published on a v* tag push, or on a main push whose head commit
+        # message contains [release] (the tag is created automatically from
+        # manifest.json's version).
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.ref == 'refs/heads/main' &&
+           contains(github.event.head_commit.message, '[release]'))
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            build/libReachControl.so
+            build/ReachControl.levipack
+          body: |
+            Native Reach Control mod for Minecraft Bedrock 1.26.62.1 (arm64).
+
+            - `ReachControl.levipack` - import into LeviLauncher
+            - `libReachControl.so` - the raw native library
+
+            Block-only reach: one whole-number slider in the Mod Menu,
+            0 - 64 extra blocks (integer steps, no decimals). Applied live.
+
+            See the README for install instructions.
